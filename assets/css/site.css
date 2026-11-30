@@ -774,23 +774,31 @@ main { display: block; padding-bottom: 88px; }
 
 @media (max-width: 760px) {
   .wrap { width: min(var(--max), 100% - 32px); }
-  .nav-toggle { display: inline-flex; }
+  .nav-toggle { display: none; }
+  html.js .nav-toggle { display: inline-flex; }
+  html:not(.js) .header-inner { flex-wrap: wrap; row-gap: 4px; padding-bottom: 8px; }
   .site-nav {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    width: 100%;
+    margin-left: 0;
+  }
+  html.js .site-nav {
     position: absolute;
     left: 16px;
     right: 16px;
     top: calc(100% + 6px);
     display: none;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
+    width: auto;
     padding: 10px;
     border: 1px solid var(--border);
     border-radius: 14px;
     background: var(--surface);
     box-shadow: var(--shadow-md);
   }
-  .site-nav.is-open { display: flex; }
+  html.js .site-nav.is-open { display: flex; }
   .site-nav a { padding: 10px 12px; font-size: 15px; }
   .site-nav .nav-cta { margin: 6px 0 0; text-align: center; }
 
