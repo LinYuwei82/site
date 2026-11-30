@@ -171,7 +171,7 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .site-nav a:hover { background: var(--accent-soft); color: var(--text); text-decoration: none; }
-.site-nav a[aria-current="page"] { color: var(--text); font-weight: 600; background: var(--accent-soft); }
+.site-nav a[aria-current="page"]:not(.nav-cta) { color: var(--text); font-weight: 600; background: var(--accent-soft); }
 .site-nav .nav-cta {
   margin-left: 8px;
   padding: 8px 16px;
