@@ -164,6 +164,17 @@ bash tools/release/publish_site_oss.sh
 
 清单取不到时页面不报错，但显示的是 HTML 里的手抄值——所以**发版后必须把兜底值同步到最新**，否则离线或清单异常时会把旧版本号展示给用户。
 
+### 站点渲染与门禁
+
+站点仓库自带纯标准库脚本，不依赖 mote 仓库：
+
+```bash
+python3 tools/render_site.py          # 写回下载行与文档页当前版本
+python3 tools/render_site.py --check  # 渲染一致性 / 站内链接 / 无 JS 冒烟 / 对比度
+```
+
+`--check` 读取线上三份 manifest，任何一项不通过都会退出 1；部署预检会先跑这一步。
+
 ### 发版后的同步流程
 
 1. 产品已发布，`dl.xiaotu.online` 上的 `manifest.json` 已更新；

@@ -19,6 +19,9 @@
   --accent: #4f46e5;
   --accent-strong: #4338ca;
   --accent-soft: rgba(79, 70, 229, .09);
+  --btn-bg: var(--accent);
+  --btn-bg-hover: var(--accent-strong);
+  --btn-text: #ffffff;
   --ok-text: #047857;
   --ok-bg: rgba(4, 120, 87, .09);
   --ok-border: rgba(4, 120, 87, .24);
@@ -48,6 +51,8 @@
     --accent: #818cf8;
     --accent-strong: #a5b4fc;
     --accent-soft: rgba(129, 140, 248, .13);
+    --btn-bg: #4f46e5;
+    --btn-bg-hover: #4338ca;
     --ok-text: #34d399;
     --ok-bg: rgba(52, 211, 153, .11);
     --ok-border: rgba(52, 211, 153, .26);
@@ -175,11 +180,11 @@ a:hover { text-decoration: underline; }
 .site-nav .nav-cta {
   margin-left: 8px;
   padding: 8px 16px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-bg);
+  color: var(--btn-text);
   font-weight: 600;
 }
-.site-nav .nav-cta:hover { background: var(--accent-strong); color: #fff; }
+.site-nav .nav-cta:hover { background: var(--btn-bg-hover); color: var(--btn-text); }
 
 .nav-toggle {
   display: none;
@@ -260,21 +265,13 @@ main { display: block; padding-bottom: 88px; }
 
 .btn-primary {
   border-color: transparent;
-  background: var(--accent);
-  color: #fff;
+  background: var(--btn-bg);
+  color: var(--btn-text);
 }
-.btn-primary:hover { background: var(--accent-strong); border-color: transparent; }
+.btn-primary:hover { background: var(--btn-bg-hover); border-color: transparent; }
 
 .btn-ghost { background: transparent; border-color: var(--border-strong); color: var(--text-muted); }
 .btn-ghost:hover { color: var(--text); background: var(--surface); }
-
-/* 暗色下主按钮改用更深底色，保证白字对比度 */
-@media (prefers-color-scheme: dark) {
-  .btn-primary { background: #4f46e5; }
-  .btn-primary:hover { background: #4338ca; }
-  .site-nav .nav-cta { background: #4f46e5; }
-  .site-nav .nav-cta:hover { background: #4338ca; }
-}
 
 .btn-sm { padding: 7px 13px; font-size: 13.5px; border-radius: 9px; }
 
