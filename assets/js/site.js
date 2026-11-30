@@ -172,7 +172,8 @@
 
   /* ---------- 公安备案（占位模板）----------
      拿到公安备案号后，把编号填进下面的 MPS_BEIAN（如 '44030502000000号'），
-     依次执行 tools/release/deploy_site.sh 与 tools/release/publish_site_oss.sh，
+     依次在 mote 仓库执行 tools/release/deploy_site.sh 与 tools/release/publish_site_oss.sh
+     （脚本在 mote 仓库，默认读取 mote 同级的 site 目录，即本仓库；也可用 SITE_DIR 指定），
      全站页脚即自动显示警徽图标 + 编号（链接到全国互联网安全管理服务平台）。
      留空时不渲染任何内容，避免展示无效编号。
      注意：备案通过后平台会提供官方警徽图片，届时可用 /assets/img/mps-badge.png
