@@ -3,7 +3,8 @@
 把本仓库的真实静态站点原样嵌入 Fenestra，验证 `app://` 资源协议、CSP 白名单、
 404 回退与外链导航拦截。站点源文件不做修改，外壳也不再包含任何 URL/HTML 改写。
 
-验证基于 Fenestra `679a563`（`D:\projects\fenestra` 工作区干净），未改动框架仓库。
+验证基于 Fenestra `d2e442e`（`D:\projects\fenestra` 工作区干净），未改动框架仓库。
+该提交修复了 404 回退导航被误判为失败、并补齐 `NewWindowRequested` 拦截。
 
 ## 构建与运行
 
@@ -14,7 +15,7 @@ cmake --build desktop/build --config Release --target xiaotu_site
 
 desktop\build\Release\xiaotu-site.exe            # 正常打开窗口
 desktop\build\Release\xiaotu-site.exe --selftest # 自动采集并写出 selftest-report.json
-desktop\build\Release\xiaotu-site.exe --click-probe # 等外部真实鼠标点击外链探针
+desktop\build\Release\xiaotu-site.exe --click-probe # 等外部真实鼠标点击 target="_blank" 外链探针
 ```
 
 构建期由 `fns embed` 把暂存后的站点文件生成 `assets.gen.cpp`，运行时通过
@@ -46,9 +47,13 @@ config.allowed_connect_origins = {"https://dl.xiaotu.online"};
 `404.html`（“这个页面不存在”）。导航到 `app://localhost/no-such-page` 也能正常渲染
 404 页面。
 
-需要注意：WebView2 对 HTTP 404 导航的 `NavigationCompleted.IsSuccess` 是 `false`。
-页面已经渲染，但 `on_navigation_completed(false)` 会被调用；应用不能把它当致命错误，
-否则会误判或回滚。本次 selftest 对这条做定向处理。
+WebView2 对 HTTP 404 主文档导航的 `NavigationCompleted.IsSuccess` 仍是 `false`，
+但 Fenestra `d2e442e` 在资源层记录了主文档的 404 回退 URI，并在导航完成时把这种
+情况修正为成功。外壳不再需要特判：
+
+- `--selftest` 输出 `phases=4 unexpected_failure=0 not_found_nav_failed=0`；
+- `selftest-report.json` 里不再出现 `{"navFailed": ...}` 记录；
+- 404 阶段页面自身仍能执行脚本并回传完整诊断（标题“页面不存在 · 小兔在线”）。
 
 ### 3. CSP 外链白名单
 
@@ -79,29 +84,42 @@ connect-src 'self' https://dl.xiaotu.online
 | `http://127.0.0.1:5173/` | 否 |
 | `about:blank` | 否 |
 
-用真实鼠标点击页面里注入的同页外链探针（`--click-probe`）：点击事件到达
-（`clicked=true`），WebView 没有留在外站，最终 `location.href` 仍是
-`app://localhost/index.html`（`stayedOnApp=true`），说明导航被取消并转交系统浏览器。
-被取消的导航仍会触发一次 `NavigationCompleted`，最终 URL 需要通过页面内重新读取确认。
+外链导航拦截分两条路径：同页导航走 `NavigationStarting`，`target="_blank"` 走
+`NewWindowRequested`。同页导航在上一轮已用真实鼠标验证，本轮策略未变；本轮重点复验
+`target="_blank"`，探针改为 `target="_blank"` 指向 `https://example.com/`。
+
+**同页导航（`NavigationStarting`）**：点击事件到达（`clicked=true`），导航被取消，
+最终 `location.href` 仍停在应用内页面。被取消的导航仍会触发一次
+`NavigationCompleted`，所以最终 URL 需要在页面内重新读取确认。
+
+**`target="_blank"` 外链（`NewWindowRequested`）**：Fenestra `d2e442e` 新增了
+`NewWindowRequested` 处理，按同一套 `url_policy` 判定——外链交给系统浏览器，
+其余目标一律 `Handled=TRUE` 拦截。用真实鼠标点击后：
+
+| 观测项 | 结果 |
+| --- | --- |
+| `clicked` | `true` |
+| `secondNavigation` | `false`（主 WebView 未发生二次导航） |
+| `stayedOnApp` / 最终 `href` | `true` / `app://localhost/index.html` |
+| 应用进程可见窗口数 | 点击前 1，点击后 1，无新增窗口（未开弹窗） |
+| 系统浏览器 | 点击前 Chrome 未运行，点击后出现新窗口 `Example Domain - Google Chrome` |
+
+即点击 `target="_blank"` 外链后应用没有弹窗、也没有被顶掉页面，外链由系统默认浏览器
+（Chrome）接管；测试结束后已关闭本次拉起的 Chrome 窗口，本机状态复原。
 
 平台层只拦截 `IsUserInitiated` 为真的导航；宿主自己调用 `load_url` 的外链不会拦截。
 
 ## 仍存在的问题
 
-1. **404 导航被引擎标记为失败**：页面渲染正常，但 `NavigationCompleted` 的
-   `IsSuccess=false`，应用侧需要特判，否则容易误报加载失败。
-2. **更新清单缺 CORS**：CSP 白名单已放行，但 `dl.xiaotu.online` 不返回
+1. **更新清单缺 CORS**：CSP 白名单已放行，但 `dl.xiaotu.online` 不返回
    `Access-Control-Allow-Origin`，`app://` 页面的 `Origin` 是 `null`，CORS 请求必然失败；
    需要在 OSS/网关侧配置 CORS，框架和外壳都补不了。
-3. **`target="_blank"` 未覆盖**：站点外链几乎都带 `target="_blank"`，而 Windows 后端
-   只注册了 `NavigationStarting`，没有 `NewWindowRequested` 处理。这类链接可能走弹窗
-   路径而不是系统浏览器，属于框架能力缺口（本次未做真实点击验证）。
-4. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
+2. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
    系统浏览器，属于有意行为，但应用需要注意。
-5. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
+3. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
    `/xiaotu/assets/css/site.css` 而 404；站点全部使用根绝对路径，真实页面不受影响。
-6. **懒加载图片**：产品截图带 `loading="lazy"`，滚动前 `naturalWidth=0`，属正常行为。
-7. **无 zstd**：本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储。
+4. **懒加载图片**：产品截图带 `loading="lazy"`，滚动前 `naturalWidth=0`，属正常行为。
+5. **无 zstd**：本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储。
 
 ## 打包体积
 
@@ -110,10 +128,10 @@ connect-src 'self' https://dl.xiaotu.online
 | 参与打包的站点文件 | 21 个 / 623,716 字节 |
 | 站点仓库原始文件 | 705,118 字节（含 LICENSE、README、tools/render_site.py，未打包） |
 | 生成 `assets.gen.cpp` | 3,319,052 字节（十六进制字面量，仅构建期存在） |
-| `xiaotu-site.exe` | 956,928 字节（资源约占 65%） |
+| `xiaotu-site.exe` | 964,096 字节（资源约占 65%） |
 | `WebView2Loader.dll` | 195,424 字节 |
-| 发行目录合计 | 1,152,352 字节（1.10 MiB） |
-| 发行 ZIP | 625,593 字节 |
+| 发行目录合计 | 1,159,520 字节（1.11 MiB） |
+| 发行 ZIP | 627,239 字节 |
 
 ## 自检输出
 
@@ -121,6 +139,6 @@ connect-src 'self' https://dl.xiaotu.online
 把页面内采集的 JSON 写入运行目录下的 `selftest-report.json`：路径与 MIME、CSP 内容、
 CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，以及末尾的 `urlPolicy` 分类表。
 
-`--click-probe` 会在页面左上角注入一个外链探针，把坐标写入 `click-probe.json`；
-外部用真实鼠标点击后，把 `clicked`、`secondNavigation`、`stayedOnApp` 与最终 URL
-写入 `click-report.json`。
+`--click-probe` 会在页面左上角注入一个 `target="_blank"` 外链探针，把坐标写入
+`click-probe.json`；外部用真实鼠标点击后，把 `probeTarget`、`clicked`、
+`secondNavigation`、`stayedOnApp` 与最终 URL 写入 `click-report.json`。

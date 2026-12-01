@@ -128,7 +128,7 @@ std::string diagnostics_for(int phase) {
     return script;
 }
 
-// 在页面左上角注入一个外部链接探针；外部用真实鼠标点击它。
+// 在页面左上角注入一个 target="_blank" 外链探针；外部用真实鼠标点击它。
 // 平台层只拦截“用户触发”的外链导航，脚本模拟的跳转不算。
 constexpr std::string_view kClickProbeScript = R"JS(
 (function () {
@@ -136,6 +136,7 @@ constexpr std::string_view kClickProbeScript = R"JS(
   link.id = 'fns-ext-probe';
   link.textContent = 'EXTERNAL PROBE';
   link.href = 'https://example.com/';
+  link.target = '_blank';
   link.style.cssText = 'position:fixed;left:20px;top:20px;width:260px;height:120px;' +
     'display:flex;align-items:center;justify-content:center;background:#fff;color:#c00;' +
     'border:3px solid #c00;z-index:2147483647;font:700 18px sans-serif;text-decoration:none';
@@ -198,6 +199,8 @@ int main(int argc, char** argv) {
         }
 
         // 等外部脚本用真实鼠标点击探针，再按页面最终 URL 判断是否被拦截。
+        // target="_blank" 走 NewWindowRequested：主 WebView 不会二次导航，
+        // 因此点击后主动读一次 location.href，确认仍停留在应用内页面。
         bool probe_ready = false;
         bool clicked = false;
         bool second_navigation = false;
@@ -219,6 +222,15 @@ int main(int argc, char** argv) {
                 probe.close();
             } else if (message.find("\"probe\":\"clicked\"") != std::string::npos) {
                 clicked = true;
+                // 给平台层处理 NewWindowRequested 留出时间，再读取最终地址。
+                std::thread([&runtime] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                    runtime.platform().post([&runtime] {
+                        runtime.webview()->eval(kFinalHrefScript);
+                    });
+                    std::this_thread::sleep_for(std::chrono::seconds(3));
+                    runtime.platform().post([&runtime] { runtime.quit(); });
+                }).detach();
             } else if (message.find("\"probe\":\"final\"") != std::string::npos) {
                 final_href = message;
                 runtime.quit();
@@ -231,10 +243,11 @@ int main(int argc, char** argv) {
 
         const int probe_code = runtime.run();
         const bool final_on_app = final_href.find("app://") != std::string::npos;
-        const bool stayed_on_app = !second_navigation || final_on_app;
-        const bool conclusive = clicked && (!second_navigation || !final_href.empty());
+        const bool stayed_on_app = final_on_app;
+        const bool conclusive = clicked && !final_href.empty();
         std::ofstream result("click-report.json", std::ios::binary);
         result << "{\"probeReady\":" << bool_text(probe_ready)
+               << ",\"probeTarget\":\"_blank\""
                << ",\"clicked\":" << bool_text(clicked)
                << ",\"secondNavigation\":" << bool_text(second_navigation)
                << ",\"stayedOnApp\":" << bool_text(stayed_on_app)
