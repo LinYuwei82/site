@@ -1,7 +1,9 @@
 # xiaotu.online 的 Fenestra 桌面外壳
 
-把本仓库的真实静态站点原样嵌入 Fenestra，验证 `app://` 资源协议、CSP 与打包体积。
-站点源文件未做任何修改，所有适配都在外壳层。
+把本仓库的真实静态站点原样嵌入 Fenestra，验证 `app://` 资源协议、CSP 白名单、
+404 回退与外链导航拦截。站点源文件不做修改，外壳也不再包含任何 URL/HTML 改写。
+
+验证基于 Fenestra `679a563`（`D:\projects\fenestra` 工作区干净），未改动框架仓库。
 
 ## 构建与运行
 
@@ -12,82 +14,94 @@ cmake --build desktop/build --config Release --target xiaotu_site
 
 desktop\build\Release\xiaotu-site.exe            # 正常打开窗口
 desktop\build\Release\xiaotu-site.exe --selftest # 自动采集并写出 selftest-report.json
+desktop\build\Release\xiaotu-site.exe --click-probe # 等外部真实鼠标点击外链探针
 ```
-
-> 验证时 `D:\projects\fenestra` 工作区存在未提交的 CLI 重构，`fns_cli` 因缺少新源文件链接失败。
-> 本次改用 `git archive HEAD`（b09ee78）的干净快照构建，不改动该仓库；结论与工作区代码无关。
-> 等该仓库改动提交后，把 `FENESTRA_ROOT` 指回 `D:\projects\fenestra` 即可。
 
 构建期由 `fns embed` 把暂存后的站点文件生成 `assets.gen.cpp`，运行时通过
 `config.asset_provider = make_embedded_assets()` 从内存加载，不随包附带资源目录。
 
-## 外壳层的两处适配
+外壳只做两件事：
 
-1. **目录 URL 回退**：`/xiaotu/` 经 `asset_path_from_url` 归一化为 `xiaotu`，目录资源提供者
-   只认具体文件，回退到 `xiaotu/index.html`。
-2. **HTML 站内链接改写**：加载 HTML 时把 `href="/xiaotu/"`、`href="/download/#xiaotu"`
-   改成 `href="/xiaotu/index.html"`、`href="/download/index.html#xiaotu"`。
-   原因见问题 1：目录路径返回的 `Content-Type` 是 `application/octet-stream`，导航会失败。
+```cpp
+config.asset_provider = fns::gen::make_embedded_assets();
+config.allowed_connect_origins = {"https://dl.xiaotu.online"};
+```
 
-回退页还会自行补一份与 `kDefaultCsp` 相同的 CSP，原因见问题 2。
+目录式 URL、MIME、404 回退、外链拦截全部由框架处理。
 
-## app:// 路径行为实测
+## 验证结果
 
-在首页与 `/xiaotu/index.html` 上分别 `fetch` 探测（均为 `app://localhost` 源）：
+### 1. 目录式 URL
 
-| 请求 | 结果 |
+`app://localhost/xiaotu/` 直接导航成功，页面为“小兔进销存”，`location.href` 保持
+`app://localhost/xiaotu/`（不会被改写），样式 171 条规则、脚本正常执行，导航链接仍是
+原样的 `/xiaotu/`、`/download/`。`fetch('/xiaotu/')` 返回 `200 text/html`。
+
+框架做了两层兜底：`asset_path_from_url` 把结尾 `/` 映射到 `index.html`，内存资源提供者
+在精确路径未命中时再尝试 `<path>/index.html`，MIME 也按 HTML 推断。
+
+### 2. 404 回退
+
+`fetch('/no-such-page')` 返回 `404`、`Content-Type: text/html`，正文是站点自己的
+`404.html`（“这个页面不存在”）。导航到 `app://localhost/no-such-page` 也能正常渲染
+404 页面。
+
+需要注意：WebView2 对 HTTP 404 导航的 `NavigationCompleted.IsSuccess` 是 `false`。
+页面已经渲染，但 `on_navigation_completed(false)` 会被调用；应用不能把它当致命错误，
+否则会误判或回滚。本次 selftest 对这条做定向处理。
+
+### 3. CSP 外链白名单
+
+默认策略之外，`allowed_connect_origins` 只追加到 `connect-src`：
+
+```text
+connect-src 'self' https://dl.xiaotu.online
+```
+
+页面内 `fetch(..., {mode:'no-cors'})` 返回 `opaque`，且 CSP 违规列表里没有
+`connect-src` 记录，说明白名单已放行。但普通 CORS fetch 仍然 `Failed to fetch`，
+下载页 9 个 `[data-manifest]` 行全部落到 `fallback`。
+
+原因在服务端不在 CSP：直接请求 `dl.xiaotu.online` 的清单地址时，响应没有
+`Access-Control-Allow-Origin`；分别带 `Origin: null`（`app://` 页面的序列化来源）
+与 `Origin: https://xiaotu.online` 探测也都没有。需要给 OSS 配置允许对应来源的 CORS
+规则（或改用同源代理），否则站点在浏览器里同样无法校准版本。
+
+### 4. 外链导航拦截
+
+`should_open_in_system_browser` 的判定：
+
+| URL | 交给系统浏览器 |
 | --- | --- |
-| `/` | 200，`asset_path_from_url` 把空路径特判为 `index.html` |
-| `/index.html`、`/assets/css/site.css` | 200 |
-| `assets/css/site.css`（首页） | 200 |
-| `assets/css/site.css`（子页） | 404，按 URL 所在目录解析成 `/xiaotu/assets/...` |
-| `../assets/css/site.css` | 200 |
-| `?v=20261201`、`#xiaotu` | 查询串/片段被剥离，200 |
-| `/xiaotu/` | fetch 200，但 `Content-Type: application/octet-stream` |
-| `/xiaotu/index.html` | 200，`text/html` |
-| 导航到 `/xiaotu/` | 失败（`NavigationCompleted.IsSuccess=false`） |
-| 导航到 `/xiaotu/index.html`、`/` | 成功 |
+| `https://gitee.com/...`、`https://dl.xiaotu.online/...`、`https://beian.miit.gov.cn/` | 是 |
+| `mailto:...` | 是 |
+| `app://localhost/index.html` | 否 |
+| `http://127.0.0.1:5173/` | 否 |
+| `about:blank` | 否 |
 
-站点本身全部使用根绝对路径，所以子页的相对路径 404 不影响真实页面，只说明相对路径按
-当前文档目录解析。
+用真实鼠标点击页面里注入的同页外链探针（`--click-probe`）：点击事件到达
+（`clicked=true`），WebView 没有留在外站，最终 `location.href` 仍是
+`app://localhost/index.html`（`stayedOnApp=true`），说明导航被取消并转交系统浏览器。
+被取消的导航仍会触发一次 `NavigationCompleted`，最终 URL 需要通过页面内重新读取确认。
 
-## CSP 实测
+平台层只拦截 `IsUserInitiated` 为真的导航；宿主自己调用 `load_url` 的外链不会拦截。
 
-- 框架给每个 HTML 注入默认策略：`default-src 'self'; script-src 'self'; ...; connect-src 'self'`。
-- 站点唯一脚本 `assets/js/site.js` 是外链 self 资源，正常执行：`html.js` 类生效、171 条 CSS
-  规则可读、首页 3 张图片全部加载。
-- **内联脚本**：站点没有内联 `<script>`，也没有 `onclick=` 之类内联事件属性，所以实际没有
-  内容被挡。动态插入的内联脚本会被 `script-src-elem` 拦截（selftest 的 `violations` 有记录），
-  说明策略确实生效；站点以后若加内联脚本会与浏览器表现不一致。
-- **跨源请求**：`connect-src 'self'` 拦截了 `site.js` 对
-  `https://dl.xiaotu.online/*/updates/stable/manifest.json` 的 fetch。下载页 4 个
-  `[data-manifest]` 行全部落到 `data-synced="fallback"`，版本、体积、SHA256 保持页面写死的值，
-  页面不报错（脚本本身是静默降级设计）。
-- `app://` 被注册为安全上下文：`isSecureContext=true`、`navigator.clipboard` 可用，
-  页脚复制按钮走安全上下文分支。
+## 仍存在的问题
 
-## 问题与现象
-
-1. **目录式 URL 无法作为导航目标（影响最大）**
-   - `asset_path_from_url("app://localhost/xiaotu/")` 得到 `xiaotu`，资源层没有目录索引概念。
-   - 即使外壳补了 `index.html` 回退，`webview2_asset.cpp` 仍按“请求路径”取 MIME：
-     `mime_type_for("xiaotu")` → `application/octet-stream`，WebView2 不把它当文档导航。
-   - 现象很隐蔽：`fetch('/xiaotu/')` 返回 200，只有真实导航才失败。
-   - 站点所有内页链接都是 `/xxx/` 形式，框架不改的话整个站点点不进内页。
-   - 建议框架支持目录 → `index.html` 映射，并按最终文件扩展名给出 `Content-Type`；
-     或提供导航拦截/URL 重写钩子。
-2. **CSP 注入按请求路径扩展名判断**：虚拟路由（无 `.html`）即使返回 HTML 也不会注入
-   CSP。外壳回退页需要自己补，容易出现“某些页面没有 CSP”的不一致。
-3. **默认 CSP 与站点自身依赖冲突**：`connect-src 'self'` 封掉了 OSS 更新清单请求，
-   下载页版本信息静默回退到内置值。打包真实站点时需要按站点需求放宽 `connect-src`
-   （如果以后引外链图片/字体，还要考虑 `img-src`/`font-src`）。
-4. **外部链接没有导航策略**：框架未暴露 `NavigationStarting` / `NewWindowRequested`，
-   站点里的 Gitee、下载子域、备案链接会在同一个 WebView 里导航离开 `app://`，
-   `target="_blank"` 的行为只能依赖 WebView2 默认。桌面壳需要“外链走系统浏览器”的策略。
-5. **站点 404.html 不生效**：资源未命中时框架返回纯文本 `asset not found`，
-   不会使用站点自己的 404 页面。
-6. **懒加载图片**：`/xiaotu/` 首屏只加载图标，`loading="lazy"` 的产品截图在滚动前
-   `naturalWidth=0`，属于正常浏览器行为，不是资源失败。
+1. **404 导航被引擎标记为失败**：页面渲染正常，但 `NavigationCompleted` 的
+   `IsSuccess=false`，应用侧需要特判，否则容易误报加载失败。
+2. **更新清单缺 CORS**：CSP 白名单已放行，但 `dl.xiaotu.online` 不返回
+   `Access-Control-Allow-Origin`，`app://` 页面的 `Origin` 是 `null`，CORS 请求必然失败；
+   需要在 OSS/网关侧配置 CORS，框架和外壳都补不了。
+3. **`target="_blank"` 未覆盖**：站点外链几乎都带 `target="_blank"`，而 Windows 后端
+   只注册了 `NavigationStarting`，没有 `NewWindowRequested` 处理。这类链接可能走弹窗
+   路径而不是系统浏览器，属于框架能力缺口（本次未做真实点击验证）。
+4. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
+   系统浏览器，属于有意行为，但应用需要注意。
+5. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
+   `/xiaotu/assets/css/site.css` 而 404；站点全部使用根绝对路径，真实页面不受影响。
+6. **懒加载图片**：产品截图带 `loading="lazy"`，滚动前 `naturalWidth=0`，属正常行为。
+7. **无 zstd**：本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储。
 
 ## 打包体积
 
@@ -96,16 +110,17 @@ desktop\build\Release\xiaotu-site.exe --selftest # 自动采集并写出 selftes
 | 参与打包的站点文件 | 21 个 / 623,716 字节 |
 | 站点仓库原始文件 | 705,118 字节（含 LICENSE、README、tools/render_site.py，未打包） |
 | 生成 `assets.gen.cpp` | 3,319,052 字节（十六进制字面量，仅构建期存在） |
-| `xiaotu-site.exe` | 903,168 字节（资源约占 69%） |
+| `xiaotu-site.exe` | 956,928 字节（资源约占 65%） |
 | `WebView2Loader.dll` | 195,424 字节 |
-| 发行目录合计 | 1,098,592 字节（1.05 MiB） |
-| 发行 ZIP | 600,939 字节 |
-
-本机没有 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储；图片本身已压缩，
-文本类（HTML/CSS/JS）在 ZIP 里还能再压一部分。框架找到 zstd 时会自动压缩，体积会更小。
+| 发行目录合计 | 1,152,352 字节（1.10 MiB） |
+| 发行 ZIP | 625,593 字节 |
 
 ## 自检输出
 
-`--selftest` 会依次加载首页、`/xiaotu/index.html`、`/`，并尝试一次目录 URL 导航，
-把页面内采集的 JSON 写入运行目录下的 `selftest-report.json`，包括 fetch 状态、
-`Content-Type`、CSP 违规、内联脚本是否执行、图片加载情况与改写后的导航链接。
+`--selftest` 依次加载首页、`/xiaotu/`、`/download/index.html`、`/no-such-page`，
+把页面内采集的 JSON 写入运行目录下的 `selftest-report.json`：路径与 MIME、CSP 内容、
+CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，以及末尾的 `urlPolicy` 分类表。
+
+`--click-probe` 会在页面左上角注入一个外链探针，把坐标写入 `click-probe.json`；
+外部用真实鼠标点击后，把 `clicked`、`secondNavigation`、`stayedOnApp` 与最终 URL
+写入 `click-report.json`。
