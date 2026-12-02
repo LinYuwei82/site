@@ -114,6 +114,10 @@ connect-src 'self' https://dl.xiaotu.online
 1. **更新清单缺 CORS**：CSP 白名单已放行，但 `dl.xiaotu.online` 不返回
    `Access-Control-Allow-Origin`，`app://` 页面的 `Origin` 是 `null`，CORS 请求必然失败；
    需要在 OSS/网关侧配置 CORS，框架和外壳都补不了。
+   **已解决（2026-12-02）**：bucket `xiaotu-update-sz`（oss-cn-shenzhen）的 CORS 规则补入
+   `null` 来源（GET/HEAD，`ResponseVary=true`）。实测 `Origin: null` 回显
+   `Access-Control-Allow-Origin: null`，浏览器来源正常回显，无 Origin 请求不带 CORS 头；
+   下载页 9 个 `[data-manifest]` 版本校准恢复。
 2. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
    系统浏览器，属于有意行为，但应用需要注意。
 3. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
