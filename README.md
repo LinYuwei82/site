@@ -8,7 +8,7 @@
 
 站点是纯静态页面：手写 HTML、一份 `assets/css/site.css`、一份原生 JS（`assets/js/site.js`），不开框架、不做构建、不加载第三方脚本或字体。
 
-本仓库**只放页面与图片**。安装包、用户手册与更新清单一律由下载子域 `dl.xiaotu.online`（阿里云 OSS）提供，发布脚本在产品仓库里。
+本仓库**只放页面、图片与一个纯标准库渲染脚本**（`tools/render_site.py`）。安装包、用户手册与更新清单一律由下载子域 `dl.xiaotu.online`（阿里云 OSS）提供，部署脚本在产品仓库里。
 
 ## 目录结构
 
@@ -52,7 +52,7 @@ python3 -m http.server 8000
 1. **静态兜底值**：直接写在 HTML 里；
 2. **运行时校准**：`site.js` 请求 `https://dl.xiaotu.online/<product>/updates/stable/manifest.json`，成功就用清单值覆盖，失败（离线、清单未发布、CORS）则保留兜底值。
 
-因此本地看到的多半是兜底值，属正常现象；页面上的 `data-synced="fallback"` 也是这个含义。想确认兜底值与线上清单是否一致，用下一节的 `render_download.py --check`。
+因此本地看到的多半是兜底值，属正常现象；页面上的 `data-synced="fallback"` 也是这个含义。想确认兜底值与线上清单是否一致，用下面「维护约定」里的 `python3 tools/render_site.py --check`。
 
 ## 部署
 
@@ -77,8 +77,9 @@ SITE_DIR=/path/to/site bash tools/release/deploy_site.sh
 
 1. 检查必需文件（首页、下载页、404、样式、脚本、favicon、sitemap、robots）；
 2. 死链门禁：页面里所有 `https://dl.xiaotu.online/...` 链接必须返回 200，否则中止（`SKIP_LINK_CHECK=1` 可强制跳过，不推荐）；
-3. SSH 预检后 `rsync -az --delete` 同步到 `deploy@47.107.36.33:/var/www/xiaotu`，远端目录与本站完全一致；
-4. 校验远端入口页、下载页与静态资源是否都在。
+3. SSH 预检后 `rsync -az --delete` 同步到 `deploy@47.107.36.33:/var/www/xiaotu`，远端目录与发布文件一致（`.git`、`tools/`、`README.md`、`LICENSE`、`.DS_Store` 等开发文件被排除）；
+4. 校验远端入口页、下载页与静态资源是否都在；
+5. 末尾自动调用 `tools/release/publish_site_oss.sh`，把同一份源码同步到 OSS 预览站（`pre.xiaotu.online`）。
 
 可用 `DEPLOY_HOST`、`DEPLOY_PATH`、`DEPLOY_PORT` 覆盖地址。nginx 站点配置见 mote 仓库 `packaging/nginx-xiaotu.conf`。
 
@@ -89,6 +90,8 @@ cd ../mote
 bash tools/release/publish_site_oss.sh
 # SITE_BUCKET=xiaotu-site-sz（默认）
 ```
+
+`deploy_site.sh` 末尾会自动执行这一步，只有需要单独刷新预览站时才手动跑。
 
 整站上传到深圳的 OSS 桶 `xiaotu-site-sz`，并删除桶里多余对象。脚本会自动：
 
@@ -109,11 +112,11 @@ bash tools/release/publish_site_oss.sh
 
 ```html
 <div class="dl-row" data-manifest="mote-win-setup">
-  <span class="mono" data-field="version">v1.0.33</span>
-  <span data-field="size">3,563,428</span>
+  <span class="mono" data-field="version">v1.0.40</span>
+  <span data-field="size">3,564,712</span>
   <span data-field="size-human">约 3.4 MB</span>
-  <code data-field="sha">28b3525f…</code>
-  <a data-field="href" href="https://dl.xiaotu.online/mote/mote-1.0.33-win64-setup.exe">下载 .exe</a>
+  <code data-field="sha">54eb50b5…</code>
+  <a data-field="href" href="https://dl.xiaotu.online/mote/mote-1.0.40-win64-setup.exe">下载 .exe</a>
 </div>
 ```
 
@@ -132,20 +135,20 @@ bash tools/release/publish_site_oss.sh
   "manifest_version": 2,
   "platforms": {
     "macos": {
-      "version": "1.0.33",
+      "version": "1.0.40",
       "artifacts": {
         "dmg": {
-          "url": "https://dl.xiaotu.online/mote/mote-1.0.33-macos-arm64.dmg",
-          "size": 3218500,
-          "sha256": "c982655c…"
+          "url": "https://dl.xiaotu.online/mote/mote-1.0.40-macos-arm64.dmg",
+          "size": 3219950,
+          "sha256": "cfb0d95d…"
         }
       }
     },
     "windows": {
-      "version": "1.0.33",
+      "version": "1.0.40",
       "artifacts": {
-        "setup": { "url": "…", "size": 3563428, "sha256": "…" },
-        "portable": { "url": "…", "size": 1878925, "sha256": "…" }
+        "setup": { "url": "…", "size": 3564712, "sha256": "54eb50b5…" },
+        "portable": { "url": "…", "size": 1881457, "sha256": "de55ad72…" }
       }
     }
   }
@@ -178,18 +181,20 @@ python3 tools/render_site.py --check  # 渲染一致性 / 站内链接 / 无 JS 
 ### 发版后的同步流程
 
 1. 产品已发布，`dl.xiaotu.online` 上的 `manifest.json` 已更新；
-2. 在 mote 仓库渲染页面（默认扫描 `../site`，可用 `MOTE_SITE_DIR` 指定）：
+2. 在本仓库直接渲染页面：
 
    ```bash
-   cd ../mote
-   python3 tools/render_download.py --check   # 只比对，有差异退出 1
-   python3 tools/render_download.py           # 写回站点 HTML
+   cd site
+   python3 tools/render_site.py --check   # 只比对，有差异退出 1
+   python3 tools/render_site.py           # 写回下载行与文档页当前版本
    ```
+
+   （mote 仓库的 `tools/render_download.py` 是等价的旧入口，仍可用 `MOTE_SITE_DIR` 指向本站；部署预检实际调用的是本站 `tools/render_site.py`。）
 
 3. 检查 `git diff`，确认只动了版本、体积、SHA256、下载地址；
 4. 提交本仓库，再按「部署」一节发布。
 
-`render_download.py --check` 适合放在发布前门禁里：任何一项与线上清单不一致都会失败，避免再出现手抄值漂移。
+`tools/render_site.py --check` 适合放在发布前门禁里：任何一项与线上清单不一致都会失败，避免再出现手抄值漂移。
 
 ### 其它约定
 
