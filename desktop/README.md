@@ -125,6 +125,13 @@ connect-src 'self' https://dl.xiaotu.online
 4. **懒加载图片**：产品截图带 `loading="lazy"`，滚动前 `naturalWidth=0`，属正常行为。
 5. **无 zstd**：本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储。
 
+> **台账指针（非证据，仅指针）**：本分支的后续处理已登记进 fenestra 仓库 issue——
+> [#14](https://github.com/LinYuwei82/fenestra/issues/14)（消息通道命名空间与代际守卫、
+> selftest 看门狗、click-probe 计时线程退出竞争）与
+> [#15](https://github.com/LinYuwei82/fenestra/issues/15)（真实站点端到端证据归属、
+> 在当前 fenestra HEAD 重跑刷新基线、Mote 装载路线迁移决策）。
+> 本 README 的验证基线仍是 fenestra `d2e442e`，#15 的重跑落地前，上述结论不随框架 main 前进自动成立。
+
 ## 打包体积
 
 | 项目 | 体积 |
