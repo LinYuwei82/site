@@ -6,6 +6,14 @@
 验证基于 Fenestra `d2e442e`（`D:\projects\fenestra` 工作区干净），未改动框架仓库。
 该提交修复了 404 回退导航被误判为失败、并补齐 `NewWindowRequested` 拦截。
 
+> **复跑基线已刷新（2026-12-05 夜，macOS 档）**：消息通道契约（fenestra #14）的金路＋两条变异
+> 实测钉在 fenestra main `488eade6a58c7758c28ade5bdeaebb595b6f8a0e`，档位见「消息通道鉴别契约」节。
+> 该轮构建直连共享主工作树（当时在途改动为 `tools/cli/**`、`scripts/**`、`tests/fuzz/**`、
+> `CMakeLists.txt` 的 #12 fuzz 目标与 `docs/**`），`eb79b7e..488eade` 的差异只有
+> `scripts/test_cli_release_exec.cmake` 与 `tools/cli/src/release_stages.cpp`，未触及
+> `include/fns/kernel/webview.h`／`src/platform/**`／`src/kernel/ipc_bridge.cpp`，故消息通道面可追认。
+> 上文 `d2e442e` 档（Windows 真鼠标外链拦截）仍是独立平台档，不随本轮 macOS 结论外推。
+
 ## 构建与运行
 
 ```powershell
@@ -118,19 +126,37 @@ connect-src 'self' https://dl.xiaotu.online
    `null` 来源（GET/HEAD，`ResponseVary=true`）。实测 `Origin: null` 回显
    `Access-Control-Allow-Origin: null`，浏览器来源正常回显，无 Origin 请求不带 CORS 头；
    下载页 9 个 `[data-manifest]` 版本校准恢复。
+   **macOS 面复核（2026-12-05 夜，#15 §7 待核项落定）**：`app://` 页面在 WKWebView 里的序列化
+   来源**不是** `null`——探针已把 `location.origin` 落进报告，四相位一律为
+   `app://localhost`。用同一 bucket 复核：带 `Origin: null` 与
+   `Origin: https://xiaotu.online` 都回显 `Access-Control-Allow-Origin`，带
+   `Origin: app://localhost` **不返回任何 CORS 头**；对应页面侧
+   `externalFetch='error: Load failed'`、`externalFetchNoCors='opaque'`、9 行
+   `[data-manifest]` 全落 `fallback`。即上面那条「`Origin` 是 `null`」只在 Windows/浏览器面成立，
+   macOS 面需在 OSS CORS 规则里追加 `app://localhost` 来源（或改用同源代理）才会恢复校准。
+   外壳与框架都补不了服务端规则，属站点侧待办。
 2. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
    系统浏览器，属于有意行为，但应用需要注意。
 3. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
    `/xiaotu/assets/css/site.css` 而 404；站点全部使用根绝对路径，真实页面不受影响。
 4. **懒加载图片**：产品截图带 `loading="lazy"`，滚动前 `naturalWidth=0`，属正常行为。
-5. **无 zstd**：本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样存储。
+5. **zstd 分平台**：Windows 本机未找到 zstd，`fns embed` 输出 `0 zstd / 21 raw`，资源全部原样
+   存储；**macOS 档（2026-12-05 夜）＝`17 zstd / 4 raw`（21 资产）**，即压缩存储路径首次在真实
+   站点上跑通——由四相位 `--selftest` 反证：`/assets/css/site.css` 回 `200 text/css` 且
+   `cssRuleCount=171`、3 张图 `imagesLoaded=3`，压缩条目解压与 MIME 均正常。若目标构建环境缺
+   zstd，`assets.gen.cpp:24847` 的 `#error` 守卫会在编译期直接拦下，不会静默 404。
 
 > **台账指针（非证据，仅指针）**：本分支的后续处理已登记进 fenestra 仓库 issue——
 > [#14](https://github.com/LinYuwei82/fenestra/issues/14)（消息通道命名空间与代际守卫、
 > selftest 看门狗、click-probe 计时线程退出竞争）与
 > [#15](https://github.com/LinYuwei82/fenestra/issues/15)（真实站点端到端证据归属、
 > 在当前 fenestra HEAD 重跑刷新基线、Mote 装载路线迁移决策）。
-> 本 README 的验证基线仍是 fenestra `d2e442e`，#15 的重跑落地前，上述结论不随框架 main 前进自动成立。
+> **探针归属裁定（fenestra #15 决策点 1＝b）**：探针留在本分支（`fenestra-desktop`），不搬进
+> fenestra、不合 site main；复跑的触发集、平台分档与回帖产物格式见 fenestra
+> `docs/catchup-app-shell-evidence.md` §4，README 基线段随每轮复跑回写。#15 决策点 3（Mote 装载
+> 路线迁移）＝暂关，前提与重开条件见该文 §5。
+> 本 README 的外链拦截／打包体积档基线仍是 fenestra `d2e442e`（Windows 真机），仅「消息通道鉴别
+> 契约」节已刷新到 2026-12-05 夜钉住的 main HEAD；两档互不代替。
 
 ## 打包体积
 
@@ -148,8 +174,64 @@ connect-src 'self' https://dl.xiaotu.online
 
 `--selftest` 依次加载首页、`/xiaotu/`、`/download/index.html`、`/no-such-page`，
 把页面内采集的 JSON 写入运行目录下的 `selftest-report.json`：路径与 MIME、CSP 内容、
-CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，以及末尾的 `urlPolicy` 分类表。
+CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，末尾的 `urlPolicy` 分类表，
+以及一条 `{"summary":{...}}`（`phases`/`rejected`/`timedOut`/`unexpectedFailure`/
+`notFoundNavFailed`）。
 
 `--click-probe` 会在页面左上角注入一个 `target="_blank"` 外链探针，把坐标写入
 `click-probe.json`；外部用真实鼠标点击后，把 `probeTarget`、`clicked`、
-`secondNavigation`、`stayedOnApp` 与最终 URL 写入 `click-report.json`。
+`secondNavigation`、`stayedOnApp`、`timedOut`、`rejected` 与最终 URL 写入 `click-report.json`。
+
+退出码纪律（2026-12-05 起，见下节判据）：
+
+| 模式 | 0 | 2 |
+| --- | --- | --- |
+| `--selftest` | 采满 4 阶段、无意外导航失败、未超时 | 阶段不满、看门狗超时或 `unexpectedFailure` |
+| `--click-probe` | 真点击＋拿到最终地址＋未超时（`conclusive=true`） | 其余一切（旧版不确定态也回 0＝假绿，已收口） |
+
+看门狗缺省：selftest 90s、click-probe 30s；复验时用 `FNS_PROBE_TIMEOUT_MS=<毫秒>` 缩短，
+不必真等满（拔回执类判据靠它）。
+
+## 消息通道鉴别契约（fenestra #14）
+
+内核 `on_message` 是**无鉴别力的共享通道**：页面 `postMessage`、其他注入脚本都落进同一条流；
+`eval_with_result` 在 Windows 上还走同一通道（fenestra
+`src/platform/windows/win32_webview_eval.cpp:36-40` 发、`:45-52` 由平台层先吃掉，
+`src/platform/windows/win32_webview.cpp:229-236` 转发剩余消息；macOS/Linux 用原生异步回调，不占通道）。
+消息源鉴别是**宿主责任**——本外壳的口径：
+
+- 回执一律带 `fns-probe:<seq>:<payload>` 前缀；`<seq>` 是**该阶段的预期序号**。
+  selftest 用页面阶段号 0..3；click-probe 固定 `0=ready`、`1=clicked`、`2=final`。
+- 宿主 `probe_message()` 只在「前缀命中＋序号等于预期」时推进状态机，否则计数 `rejected`
+  并**原样丢弃**（不写进报告，避免污染 `phase`/`manifestRows` 取证面）。
+- 序号位数上限 9 位：页内输入按攻击面处理，防超长数字串整型溢出。
+- 页面侧发送按平台分支：Windows 走 `chrome.webview.postMessage`，
+  macOS/Linux 走 `webkit.messageHandlers.fns.postMessage`（handler 注册见 fenestra
+  `src/platform/macos/cocoa_webview.mm:31`、`src/platform/linux/x11_webview.cpp:17`）。判例＝只写
+  `chrome.webview` 时，cocoa 分支一条回执都发不出，selftest 空转到看门狗，看起来像"页面没跑"。
+- **本外壳不用内核 IPC**：`WebView::on_message` 每实例只有一个回调槽（四后端一律
+  `message_cb_ = std::move(callback)`），而 `Runtime` 每窗口无条件建 `KernelIpcBridge` 并在构造函数里
+  占住该槽（fenestra `src/kernel/runtime.cpp:326-333`、`src/kernel/ipc_bridge.cpp:50-52`）。外壳注册
+  `on_message` 就是**有意顶掉内核 IPC**（探针不需要 `ipc_client`）；要两者兼得得自己按前缀分流转喂。
+  该约束已写进 fenestra `docs/api.md`「消息通道鉴别与归属」条款。
+- 两条超时路径都可停止：`Deadline` 析构＝`cancel()`＋`join()`，且声明在 `runtime` 之后＝
+  必先于 runtime 析构，杜绝旧写法 `std::thread([&runtime]…).detach()` 在 `final→quit`
+  之后仍引用可能已析构的 runtime。
+
+实测判据（macOS 本机，钉 fenestra main `488eade6a58c7758c28ade5bdeaebb595b6f8a0e`，
+构建直连共享主工作树（当时在途改动不含 WebView/消息通道路径，差异见文首复跑基线框），
+验证层级＝真机真页面；`origin` 字段随本轮加入，故报告字节数与上一轮不可横比）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 金路 | `phases=4 rejected=0 timedOut=false`，exit **0**，报告 5154 字节（4 相位＋urlPolicy＋summary；`/download/` 含 9 行 `[data-manifest]`，四相位 `origin='app://localhost'`） |
+| 注入非法消息（裸 JSON＋`fns-probe:9:` 乱序各一条，每相位 2 条） | `rejected=8`＝全部拒收（上一轮为 7＝第 4 阶段退出竞态丢 1 条，本轮全数入账）、`phases` 仍 4、报告字节与金路逐位相同（5154）、报告内 `INJECTED` 命中 0 次 → 守卫既不推进也不污染取证面 |
+| 拔掉第 2 阶段回执＋`FNS_PROBE_TIMEOUT_MS=9000` | `phases=2 timedOut=true`，exit **2**，部分报告照常落盘 2740 字节 → 看门狗＋非零退出＋部分产物三件齐 |
+| `--click-probe` 无点击（反向锚，`FNS_PROBE_TIMEOUT_MS=8000`） | exit **2**，`click-report.json`＝`{probeReady:true, clicked:false, conclusive:false, timedOut:true, rejected:0}`（165 字节），`click-probe.json` 正常给出注入坐标 → 旧版「不确定态回 0＝假绿」已收口 |
+
+坐标口径：`click-probe.json` 的 `x/y/width/height` 来自 `getBoundingClientRect`，是 **CSS 像素**，
+且 `dpr=2`；真鼠标点击须按 `dpr` 换算并叠加窗口/标题栏偏移，不能直接当物理坐标用。
+
+Windows 面（`--click-probe` 真鼠标点击）与 x11 分支本轮未在真机复跑，结论不代替；
+上表只覆盖 macOS 面的四条（含 click-probe 的反向锚，不含真点击）。
+
