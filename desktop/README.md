@@ -13,6 +13,13 @@
 > `scripts/test_cli_release_exec.cmake` 与 `tools/cli/src/release_stages.cpp`，未触及
 > `include/fns/kernel/webview.h`／`src/platform/**`／`src/kernel/ipc_bridge.cpp`，故消息通道面可追认。
 > 上文 `d2e442e` 档（Windows 真鼠标外链拦截）仍是独立平台档，不随本轮 macOS 结论外推。
+>
+> **Windows 档已复跑（2026-12-05 深夜，Win200 真机）**：同一契约在 Windows 面的金路＋注入变异＋
+> 看门狗三档钉在 fenestra `2754735cadaf12bbc132f30e4ca3b38302749239` 与本分支 `b144095`
+> （两侧源码均为 `git archive` 出的干净树：`8c6c494c…`／`db2ea726…`，构建树内
+> `desktop/src/main.cpp` 的 blob＝`219544afa0f9509e8b3dd42a90101653eb80c3ca`＝`b144095` 同路径）。
+> 三件前置条件见「Windows 面复跑要点」节（服务会话起不了 WebView2、zstd 缺失需显式 `--compress=none`、
+> 默认 90s 预算在本机只够 2–3 相位）。`d2e442e` 档不代替本轮，本轮也不覆盖 `--click-probe` 真鼠标档。
 
 ## 构建与运行
 
@@ -80,6 +87,16 @@ connect-src 'self' https://dl.xiaotu.online
 与 `Origin: https://xiaotu.online` 探测也都没有。需要给 OSS 配置允许对应来源的 CORS
 规则（或改用同源代理），否则站点在浏览器里同样无法校准版本。
 
+> **Windows 面复核（2026-12-05 深夜，钉 `2754735`／`b144095`）**：上面「`no-cors` 返回 `opaque`」
+> 在 Win200 当前网络状态下**不可复现**——`externalFetch` 与 `externalFetchNoCors` 四相位一律
+> `error: Failed to fetch`，且 `violations` 里仍只有 `script-src-elem blocked inline`（没有
+> `connect-src` 记录）＝不是 CSP 拦的。根因在该机的系统代理：`ProxyEnable=1`、
+> `ProxyServer=127.0.0.1:10808`，Chromium/WebView2 吃系统代理而 `curl` 不吃——同一地址
+> `curl` 直连 `200 / 0.077s`，`curl -x http://127.0.0.1:10808` 则 `schannel: failed to receive
+> handshake`。属环境而非框架回归；本轮未改动该机代理设置，故 connect-src 白名单在 Windows 面的
+> 放行证据仍只挂在 `d2e442e` 档。另：`location.origin` 在 Windows 面同样是 `app://localhost`
+> （与 macOS 一致），上面那句「序列化来源 `null`」指的是**请求头里的 `Origin`**，两者不是一回事。
+
 ### 4. 外链导航拦截
 
 `should_open_in_system_browser` 的判定：
@@ -135,6 +152,12 @@ connect-src 'self' https://dl.xiaotu.online
    `[data-manifest]` 全落 `fallback`。即上面那条「`Origin` 是 `null`」只在 Windows/浏览器面成立，
    macOS 面需在 OSS CORS 规则里追加 `app://localhost` 来源（或改用同源代理）才会恢复校准。
    外壳与框架都补不了服务端规则，属站点侧待办。
+   **Windows 面复核（2026-12-05 深夜，钉 `2754735`／`b144095`）**：上面「只在 Windows/浏览器面成立」
+   这句要收窄——Win200 本轮报告里 `location.origin` 四相位也一律是 `app://localhost`，与 macOS 同形；
+   `null` 只是**请求头**层面的序列化结果（12-02 那次 OSS 探测观测的对象），不是页内可读的
+   `location.origin`。而本轮 Windows 面两条外部 fetch 全部 `Failed to fetch`，根因是该机系统代理
+   `127.0.0.1:10808` 的 TLS 握手失败（见 §3 复核块），故 OSS CORS 在 `app://` 页面侧的 Windows 档
+   本轮**无法判定**，需在该机代理放行 `dl.xiaotu.online`（或换一台无代理的 Windows）后重跑。
 2. **宿主主动导航不拦截**：`IsUserInitiated=false` 的 `load_url` 外部地址不会被转交
    系统浏览器，属于有意行为，但应用需要注意。
 3. **子页相对路径**：从 `/xiaotu/` 页面请求 `assets/css/site.css` 会解析成
@@ -145,6 +168,13 @@ connect-src 'self' https://dl.xiaotu.online
    站点上跑通——由四相位 `--selftest` 反证：`/assets/css/site.css` 回 `200 text/css` 且
    `cssRuleCount=171`、3 张图 `imagesLoaded=3`，压缩条目解压与 MIME 均正常。若目标构建环境缺
    zstd，`assets.gen.cpp:24847` 的 `#error` 守卫会在编译期直接拦下，不会静默 404。
+   **Windows 档刷新（2026-12-05 深夜，钉 `2754735`）**：上面那句「未找到 zstd ⇒ 输出 `0 zstd / 21 raw`」
+   在当前 HEAD 已不成立——`fns embed` 缺省即 `--compress=zstd`，本构建未链 zstd 时**直接报错退出**
+   （`fns: 默认压缩 zstd 但本构建未链接 zstd……或显式传 --compress=none`），而 `desktop/CMakeLists.txt`
+   的 embed 自定义命令没带该参数 ⇒ 整步 `MSB8066` 停建，不是静默回退。本轮做法＝先建出 `fns.exe`，
+   对已暂存的 `build/site-dist` 手跑一次 `fns embed <stage> <ASSETS_GEN> --compress=none`
+   （回执 `manifest: 0 zstd / 21 raw`），再续建 `xiaotu_site` 即复用该产物。要长期免手工，
+   得给 `desktop/CMakeLists.txt` 补一个压缩档开关（属站点侧待办）。
 
 > **台账指针（非证据，仅指针）**：本分支的后续处理已登记进 fenestra 仓库 issue——
 > [#14](https://github.com/LinYuwei82/fenestra/issues/14)（消息通道命名空间与代际守卫、
@@ -157,6 +187,8 @@ connect-src 'self' https://dl.xiaotu.online
 > 路线迁移）＝暂关，前提与重开条件见该文 §5。
 > 本 README 的外链拦截／打包体积档基线仍是 fenestra `d2e442e`（Windows 真机），仅「消息通道鉴别
 > 契约」节已刷新到 2026-12-05 夜钉住的 main HEAD；两档互不代替。
+> **复跑覆盖现状（2026-12-05 深夜）**：#15 决策点 2 的 selftest 重跑＝macOS（`488eade`）与
+> Windows（`2754735`）两档均已入账；仍缺＝`--click-probe` 真鼠标轮（需真人到场）与 x11 真机轮。
 
 ## 打包体积
 
@@ -191,6 +223,10 @@ CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，末
 
 看门狗缺省：selftest 90s、click-probe 30s；复验时用 `FNS_PROBE_TIMEOUT_MS=<毫秒>` 缩短，
 不必真等满（拔回执类判据靠它）。
+**预算是整轮而非每相位**，且依赖到 `dl.xiaotu.online` 的外链耗时：Win200（2026-12-05 深夜）在系统代理
+拦外部 HTTPS 的状态下，两条 fetch 各挂约 15s，缺省 90s 只采到 2–3 相位即红（`timedOut=true`、exit 2、
+部分报告照常落盘 2780／4058 字节）；金路需 `FNS_PROBE_TIMEOUT_MS=300000`（实测 4 相位 121–129s）。
+macOS 本机网络通畅，90s 缺省即够。
 
 ## 消息通道鉴别契约（fenestra #14）
 
@@ -232,6 +268,41 @@ CSP 违规、内联脚本是否执行、清单行状态、404 回退结果，末
 坐标口径：`click-probe.json` 的 `x/y/width/height` 来自 `getBoundingClientRect`，是 **CSS 像素**，
 且 `dpr=2`；真鼠标点击须按 `dpr` 换算并叠加窗口/标题栏偏移，不能直接当物理坐标用。
 
-Windows 面（`--click-probe` 真鼠标点击）与 x11 分支本轮未在真机复跑，结论不代替；
-上表只覆盖 macOS 面的四条（含 click-probe 的反向锚，不含真点击）。
+Windows 面 `--selftest` 三档（2026-12-05 深夜，Win200 真机 192.168.2.200／Win11 26300，
+WebView2 运行时 `158.0.4370.45`，钉 fenestra `2754735cadaf12bbc132f30e4ca3b38302749239` ＋
+本分支 `b144095`，验证层级＝真机真页面；注入桩撤掉后还原重建，复核 exe sha256
+`e39416e7c8c80c61def8e6072c1e023c376cd4845559b35fe90e900918d81674`）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 金路（`FNS_PROBE_TIMEOUT_MS=300000`） | `phases=4 rejected=0 timedOut=false unexpectedFailure=false notFoundNavFailed=false`，exit **0**，报告 5234 字节（四相位＋urlPolicy＋summary，`origin` 四相位一律 `app://localhost`，`/download/` 9 行 `[data-manifest]` 全 `fallback`） |
+| 注入非法消息（裸 JSON＋`fns-probe:9:` 各一条／相位，插在真回执之后） | exit 仍 **0**、`phases` 仍 4、`rejected=6`；四条 `phase` 行＋`urlPolicy` 与金路**逐位相同**（仅 summary 的 `rejected` 变），报告内 `INJECTED` 命中 **0** 次。6 而非 8＝第 4 相位那 2 条落在 `final→quit` 之后未投递（退出竞态），非守卫漏收 |
+| 缺省 90s 预算（天然变异，未加桩） | `phases=3`（另一次 `phases=2`）＋`timedOut=true`，exit **2**，部分报告照常落盘 4058／2780 字节 → 看门狗与非零退出在 Windows 面同样成立；红因＝外链 fetch 受本机代理拖累，非契约缺陷 |
+| 服务会话直跑（ssh，非 console 会话） | `webview.controller_failed hr=-2147023496`（HRESULT `0x80070578`），`phases=0 unexpectedFailure=true`，exit 2，报告仅 382 字节 → 环境红，不计入判据 |
+
+**跨档对齐**：Windows 与 macOS 金路在通道与页面字段上一一相同——`cssRuleCount=171`、
+`imagesLoaded` 逐相位 `3/1/3/0`（`/xiaotu/` 那条＝懒加载图，属已知项 4）、
+`inlineScriptExecuted=false` 且 `violations` 只有 `script-src-elem blocked inline`、
+`manifestRows` 行数 `0/4/9/0`、四相位 `origin='app://localhost'`、`notFoundStatus=404`＋站点 404 页正文。
+唯一差异＝外部请求：macOS `Load failed`/`opaque`，Windows 两模式都 `Failed to fetch`（本机代理，见 §3 复核）。
+
+### Windows 面复跑要点
+
+1. **必须在已登录的 console 会话里跑**：ssh 进来是服务会话（session 0），WebView2 控制器创建即失败
+   （`0x80070578`）。配方＝`schtasks /Create /TN <名> /TR "powershell -NoProfile -ExecutionPolicy Bypass -File <剧本>"
+   /SC ONCE /ST 23:59 /RL HIGHEST /F` ＋ `schtasks /Run`，输出重定向到文件后取回；**用完 `/Delete`**，
+   否则 `/ST` 到点会自己再弹一次窗口。跑前 `qwinsta` 确认 `console` 是 `已激活`。
+2. **取回用正斜杠**：该机 ssh 默认 shell 是 cmd，`scp pc@host:'D:\a\b'` 下载会报
+   `No such file or directory`，写成 `pc@host:D:/a/b` 才对（上传方向反斜杠可用）。
+3. **PowerShell 5.1 的 `*>` 重定向写出 UTF-16LE**：日志原件保持 UTF-16 不覆写，另存 `.utf8` 解码副本；
+   `grep` 直接打 UTF-16 会 0 命中，别据此判「没有那行」。
+4. **zstd 缺失要显式降档**：见「仍存在的问题」第 5 项，embed 缺省压缩现在会停建。
+5. 报告与日志原件（含 UTF-16 原件＋解码副本、注入桩 `main.cpp`、embed 回执）归档在 fenestra
+   `docs/evidence/fns14-win-20261205/`。
+
+坐标口径：`click-probe.json` 的 `x/y/width/height` 来自 `getBoundingClientRect`，是 **CSS 像素**，
+且 `dpr=2`；真鼠标点击须按 `dpr` 换算并叠加窗口/标题栏偏移，不能直接当物理坐标用。
+
+`--click-probe` 真鼠标轮在本 HEAD 需真人到场，**未执行**；上两表只覆盖 `--selftest`。
+x11 分支仍未在真机复跑，结论不代替。`d2e442e` 的 Windows 真鼠标外链拦截档仍是该结论的唯一原件。
 
